@@ -1,0 +1,11 @@
+[Unit]
+Description=WeatherForcast: log forecasts, verify against observations, retrain
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/home/pi/WeatherForcast
+ExecStart=/home/pi/wf-venv/bin/python /home/pi/WeatherForcast/WeatherForcast.py --update
+Nice=10

@@ -1,0 +1,11 @@
+[Unit]
+Description=Run WeatherForcast --update after each GFS cycle is published
+
+[Timer]
+# GFS 00/06/12/18 UTC runs are complete about 4 hours later
+OnCalendar=*-*-* 04,10,16,22:15:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

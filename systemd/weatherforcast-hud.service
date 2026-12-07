@@ -1,0 +1,15 @@
+[Unit]
+Description=WeatherForcast HUD: refresh the 24-hour forecast hourly and serve the dashboard
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/WeatherForcast
+ExecStart=/home/pi/wf-venv/bin/python /home/pi/WeatherForcast/wf_hud.py --refresh 60
+Restart=on-failure
+RestartSec=30
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

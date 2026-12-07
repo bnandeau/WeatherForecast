@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WeatherForcast HUD</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;800&family=Nunito+Sans:wght@400;700&family=JetBrains+Mono:wght@400;700&display=swap">
+<style>
+:root { --bg:#0A1840; --card:#13285E; --line:#2B4C93; --deep:#0E1F4D; --ink:#F4F7FB; --soft:#C9D8F0;
+        --dim:#9DB2D6; --accent:#FFC93C; --cyan:#3FD0E8; --warn:#FF9F7A; --ok:#7EE0A1; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
+body { font-family: 'Nunito Sans', Verdana, sans-serif; color: var(--ink); }
+#stage { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform-origin: 0 0; overflow: hidden; background: var(--bg); transition: filter 3s; }
+#bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: opacity 3s; }
+/* night mode: dimmer, less colour, no background map */
+body.night #stage { filter: brightness(0.45) saturate(0.6); }
+body.night #bg { opacity: 0; }
+html:has(body.night), body.night { background: #04091C; }
+#wrap { position: relative; height: 720px; padding: 18px 24px; display: flex; flex-direction: column; gap: 12px; }
+.head { font-family: Nunito, Verdana, sans-serif; font-weight: 800; }
+.mono { font-family: 'JetBrains Mono', 'Courier New', monospace; }
+.card { background: var(--card); border: 2px solid var(--line); border-radius: 26px; }
+.label { margin: 0; font-size: 15px; color: var(--dim); }
+.val { margin: 0; font-size: 19px; font-weight: 700; }
+p, h1, h2, h3 { margin: 0; }
+header { display: flex; align-items: center; justify-content: space-between; height: 46px; }
+nav { display: flex; gap: 6px; background: var(--deep); border: 2px solid var(--line); border-radius: 999px; padding: 4px; }
+nav button { font: 800 17px Nunito, Verdana, sans-serif; color: var(--soft); background: none; border: 0;
+             padding: 9px 24px; border-radius: 999px; cursor: pointer; min-height: 40px; }
+nav button[aria-pressed="true"] { background: var(--accent); color: #14213D; }
+.chip { padding: 6px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--line);
+        color: var(--soft); font-size: 14px; white-space: nowrap; }
+.chip.warn { background: var(--accent); color: #14213D; border-color: var(--accent); font-weight: 700; }
+.screen { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.screen[hidden] { display: none; }
+.row { display: flex; gap: 12px; }
+.dots { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 4px; margin-top: 10px; }
+.dots span { height: 10px; border-radius: 5px; background: var(--line); }
+.dots span.wet { background: var(--cyan); }
+.periods { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; height: 178px; }
+.period { padding: 12px 16px; display: flex; flex-direction: column; gap: 3px; border-radius: 22px; }
+.step { display: flex; gap: 14px; align-items: flex-start; background: var(--deep); border-radius: 20px; padding: 12px 16px; }
+.num { flex: none; width: 34px; height: 34px; border-radius: 17px; background: var(--accent); color: #14213D;
+       display: flex; align-items: center; justify-content: center; font: 800 18px Nunito, Verdana, sans-serif; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th { text-align: left; color: var(--accent); padding: 6px 0; font-weight: 700; }
+td { padding: 6px 0; border-top: 1px solid var(--line); }
+.pill { flex: none; width: 84px; text-align: center; padding: 3px 0; border-radius: 999px; font-weight: 700;
+        font-size: 13px; color: #14213D; }
+#overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+           background: rgba(10, 24, 64, 0.85); font: 800 28px Nunito, Verdana, sans-serif; text-align: center; padding: 80px; }
+#overlay[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+<img id="bg" src="icons/bg.jpg" alt="">
+<div id="wrap">
+
+<header>
+  <div style="display:flex; align-items:baseline; gap:12px; width:400px; white-space:nowrap; overflow:hidden">
+    <h1 class="head" id="place" style="font-size:27px">WeatherForcast</h1>
+    <span class="mono" id="coords" style="font-size:14px; color:var(--dim)"></span>
+  </div>
+  <nav aria-label="Screens">
+    <button id="tab-now" aria-pressed="true">Now</button>
+    <button id="tab-breakdown" aria-pressed="false">Breakdown</button>
+  </nav>
+  <div style="display:flex; align-items:center; gap:8px; width:460px; justify-content:flex-end">
+    <span id="runs" class="mono" style="display:flex; gap:8px"></span>
+    <span id="state" class="chip" hidden></span>
+    <span id="clock" class="head" style="font-size:23px; margin-left:6px"></span>
+  </div>
+</header>
+
+<!-- NOW -->
+<section id="now" class="screen" aria-label="Now">
+  <div class="row" style="height:372px">
+    <div class="card" style="width:290px; padding:20px 24px; display:flex; flex-direction:column; gap:6px">
+      <div style="display:flex; align-items:center; justify-content:space-between">
+        <p class="head" style="font-size:15px; letter-spacing:.08em; text-transform:uppercase; color:var(--accent)">Right now</p>
+        <img id="cur-icon" alt="" style="width:72px; height:62px; object-fit:contain">
+      </div>
+      <p class="head" id="cur-temp" style="font-size:88px; line-height:.95">--°</p>
+      <p id="cur-sky" style="font-size:19px; color:var(--soft)"></p>
+      <p class="mono" id="cur-range" style="align-self:flex-start; padding:6px 12px; border-radius:999px; background:var(--deep); font-size:15px; color:var(--accent)"></p>
+      <div style="display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; margin-top:auto">
+        <div><p class="label">Wind</p><p class="val" id="cur-wind"></p></div>
+        <div><p class="label">Gusts</p><p class="val" id="cur-gust"></p></div>
+        <div><p class="label">Dew point</p><p class="val" id="cur-dew"></p></div>
+        <div><p class="label">Humidity</p><p class="val" id="cur-rh"></p></div>
+      </div>
+    </div>
+
+    <div class="card" style="flex:1; min-width:0; padding:18px 22px; display:flex; flex-direction:column; gap:6px">
+      <div style="display:flex; align-items:center; justify-content:space-between">
+        <h2 class="head" style="font-size:21px">Next 24 hours</h2>
+        <div style="display:flex; gap:16px; font-size:14px; color:var(--soft)">
+          <span style="display:flex; align-items:center; gap:6px"><span style="width:18px; height:4px; border-radius:2px; background:var(--accent)"></span>Forecast</span>
+          <span style="display:flex; align-items:center; gap:6px"><span style="width:18px; height:12px; border-radius:3px; background:#2E5BA8"></span>80% range</span>
+          <span id="legend-hrrr" style="display:flex; align-items:center; gap:6px"><span style="width:18px; border-top:3px dashed var(--cyan)"></span>HRRR</span>
+        </div>
+      </div>
+      <div id="hour-icons" style="display:flex; justify-content:space-between; padding:0 8px 0 30px; height:34px"></div>
+      <svg id="chart" role="img" viewBox="0 0 620 262" style="width:100%; flex:1; min-height:0"></svg>
+    </div>
+
+    <div style="width:270px; display:flex; flex-direction:column; gap:12px">
+      <div class="card" style="flex:1; padding:16px 20px">
+        <div style="display:flex; align-items:center; justify-content:space-between">
+          <p style="font-size:16px; font-weight:700; color:var(--soft)">Rain chance</p>
+          <img src="icons/rain.png" alt="" style="width:34px; height:33px; object-fit:contain">
+        </div>
+        <p class="head" style="font-size:46px; line-height:1"><span id="rain-pct">--</span> <span class="mono" id="rain-range" style="font-weight:400; font-size:15px; color:var(--dim)"></span></p>
+        <div class="dots" id="rain-dots"></div>
+        <p id="rain-note" style="margin-top:8px; font-size:14px; color:var(--dim)"></p>
+      </div>
+      <div class="card" style="flex:1; padding:16px 20px">
+        <p id="risk-label" style="font-size:16px; font-weight:700; color:var(--soft)"></p>
+        <p class="head" id="risk-pct" style="font-size:46px; line-height:1; color:var(--cyan)"></p>
+        <div style="height:10px; border-radius:5px; background:var(--line); margin-top:12px"><div id="risk-bar" style="width:0; height:10px; border-radius:5px; background:var(--cyan)"></div></div>
+        <p id="risk-note" style="margin-top:8px; font-size:14px; color:var(--dim)"></p>
+      </div>
+    </div>
+  </div>
+
+  <div class="periods" id="periods"></div>
+
+  <footer id="footer" style="display:flex; justify-content:space-between; gap:16px; font-size:15px; color:var(--soft); white-space:nowrap"></footer>
+</section>
+
+<!-- BREAKDOWN -->
+<section id="breakdown" class="screen" aria-label="Breakdown" hidden>
+  <div class="row" style="flex:1; min-height:0">
+    <div class="card" style="width:560px; padding:18px 24px; display:flex; flex-direction:column; gap:10px">
+      <div style="display:flex; align-items:center; justify-content:space-between">
+        <h2 class="head" style="font-size:22px">Rain chance, step by step</h2>
+        <span id="steps-period" style="font-size:15px; color:var(--dim)"></span>
+      </div>
+      <div id="steps" style="display:flex; flex-direction:column; gap:10px"></div>
+      <div style="margin-top:auto; display:flex; align-items:center; justify-content:space-between; border-top:2px solid var(--line); padding-top:12px">
+        <div><p style="font-size:16px; font-weight:700; color:var(--soft)">Issued rain chance</p>
+             <p style="font-size:14px; color:var(--dim)">≥ 0.01 in at the station</p></div>
+        <p class="head" style="font-size:52px; line-height:1; color:var(--accent)"><span id="final-pct">--</span> <span class="mono" id="final-range" style="font-weight:400; font-size:15px; color:var(--soft)"></span></p>
+      </div>
+    </div>
+
+    <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:12px">
+      <div class="card" style="padding:14px 22px; display:flex; gap:18px; align-items:center">
+        <div style="width:200px; flex:none">
+          <h2 class="head" id="curve-title" style="font-size:20px"></h2>
+          <p class="head" id="curve-pct" style="font-size:50px; line-height:1; color:var(--cyan)"></p>
+          <p id="curve-note" style="margin-top:6px; font-size:14px; color:var(--soft)"></p>
+        </div>
+        <svg id="curve" role="img" viewBox="0 0 480 150" style="flex:1; min-width:0; height:150px"></svg>
+      </div>
+      <div class="card" style="padding:14px 22px">
+        <div style="display:flex; align-items:baseline; justify-content:space-between">
+          <h2 class="head" style="font-size:20px">Neural network vs raw GFS</h2>
+          <span class="mono" id="net-note" style="font-size:14px; color:var(--dim)"></span>
+        </div>
+        <table id="net-table" style="margin-top:6px"></table>
+      </div>
+      <div class="card" style="flex:1; padding:14px 22px; display:flex; flex-direction:column; gap:8px">
+        <h2 class="head" style="font-size:20px">Data checks</h2>
+        <div id="checks" style="display:flex; flex-direction:column; gap:8px"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+</div>
+<div id="overlay">Waiting for the first forecast…</div>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const SVGNS = "http://www.w3.org/2000/svg";
+const ICON = { sun: "icons/sun.png", cloud: "icons/cloud.png", rain: "icons/rain.png", storm: "icons/storm.png" };
+const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+let data = null, screen = "now", lastIssued = null;
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "style") e.style.cssText = v; else if (k === "class") e.className = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k instanceof Node ? k : String(k));
+  return e;
+}
+function svg(tag, attrs, text) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+}
+const r0 = (x) => (x == null || isNaN(x) ? "--" : Math.round(x));
+const pct = (x) => (x == null ? "--" : `${Math.round(x)}%`);
+let TZ;   // the forecast's own time zone, so labels match the location whatever the device is set to
+const fmtTime = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: TZ });
+const hourLabel = (s) => new Date(s.replace(" ", "T")).toLocaleTimeString([], { hour: "numeric", timeZone: TZ });
+
+function skyKind(sky, precip, thunder) {
+  const s = (sky || "").toLowerCase();
+  if (thunder) return "storm";
+  if ((precip || 0) >= 0.01 || /rain|snow|shower|drizzle|sleet/.test(s)) return "rain";
+  if (/sunny|clear/.test(s)) return "sun";
+  return "cloud";
+}
+function hourKind(h) {
+  if ((h.precip_in || 0) >= 0.01) return h.cape >= 500 ? "storm" : "rain";
+  return (h.cloud_pct || 0) >= 50 ? "cloud" : "sun";
+}
+function windDir(u, v) {
+  if (u == null || v == null) return "";
+  const deg = (Math.atan2(-u, -v) * 180 / Math.PI + 360) % 360;
+  return COMPASS[Math.round(deg / 45) % 8];
+}
+function eventsOf(p) { return Object.entries(p.events || {}); }
+
+/* ---------- layout: keep the 1280x720 design centred and scaled to any screen ---------- */
+function fit() {
+  const s = Math.min(innerWidth / 1280, innerHeight / 720);
+  const st = $("stage");
+  st.style.transform = `translate(${(innerWidth - 1280 * s) / 2}px, ${(innerHeight - 720 * s) / 2}px) scale(${s})`;
+}
+addEventListener("resize", fit);
+
+function show(name) {
+  screen = name;
+  $("now").hidden = name !== "now";
+  $("breakdown").hidden = name !== "breakdown";
+  $("tab-now").setAttribute("aria-pressed", name === "now");
+  $("tab-breakdown").setAttribute("aria-pressed", name === "breakdown");
+}
+$("tab-now").onclick = () => show("now");
+$("tab-breakdown").onclick = () => show("breakdown");
+
+/* ---------- header ---------- */
+function renderHeader(m) {
+  try { TZ = m.tz ? (new Intl.DateTimeFormat([], { timeZone: m.tz }), m.tz) : undefined; } catch (e) { TZ = undefined; }
+  $("place").textContent = m.place || "WeatherForcast";
+  $("coords").textContent = [m.station, m.lat != null ? `${m.lat.toFixed(2)}, ${m.lon.toFixed(2)}` : ""]
+    .filter(Boolean).join(" · ");
+  const runs = $("runs"); runs.textContent = "";
+  const r = m.runs || {};
+  const hh = (s) => (s ? s.slice(-3) : null);
+  if (r.gfs) runs.append(el("span", { class: "chip" }, `GFS ${hh(r.gfs)}`));
+  if (r.hrrr) runs.append(el("span", { class: "chip" }, `HRRR ${hh(r.hrrr)}`));
+  if (r.gefs) runs.append(el("span", { class: "chip" }, `GEFS ${hh(r.gefs)} · ${r.members}`));
+}
+
+/* ---------- now screen ---------- */
+function renderNow(d) {
+  const h0 = d.hourly[0] || {}, p0 = d.summary[0] || {};
+  const temp = h0.temp_f ?? p0.high_f ?? p0.low_f;
+  $("cur-temp").textContent = `${r0(temp)}°`;
+  const sky = p0.sky || "";
+  $("cur-sky").textContent = `${sky ? sky[0].toUpperCase() + sky.slice(1) : ""}${h0.feels_f != null ? ` · feels like ${r0(h0.feels_f)}°` : ""}`;
+  const kind = skyKind(sky, p0.precip_in, p0.thunder);
+  $("cur-icon").src = ICON[kind]; $("cur-icon").alt = sky;
+  $("cur-range").textContent = h0.t_range ? `80% range ${h0.t_range[0]}–${h0.t_range[1]} °F` : "range needs the ensemble";
+  $("cur-wind").textContent = h0.wind_mph != null ? `${windDir(h0.u, h0.v)} ${r0(h0.wind_mph)} mph` : (p0.wind || "--");
+  $("cur-gust").textContent = h0.gust_mph != null ? `${r0(h0.gust_mph)} mph` : (p0.max_gust_mph != null ? `${p0.max_gust_mph} mph` : "--");
+  $("cur-dew").textContent = h0.dew_f != null ? `${r0(h0.dew_f)}°` : "--";
+  $("cur-rh").textContent = h0.rh != null ? `${r0(h0.rh)}%` : "--";
+
+  renderChart(d.hourly);
+
+  // rain: the period with the highest chance
+  const withPop = d.summary.filter((p) => p.pop);
+  const top = withPop.reduce((a, b) => (b.pop.pct > (a ? a.pop.pct : -1) ? b : a), null);
+  const dots = $("rain-dots"); dots.textContent = "";
+  if (top) {
+    $("rain-pct").textContent = pct(top.pop.pct);
+    $("rain-range").textContent = `${top.pop.lo}–${top.pop.hi}%`;
+    for (let i = 0; i < top.pop.n; i++) dots.append(el("span", i < top.pop.k ? { class: "wet" } : {}));
+    dots.setAttribute("aria-label", `${top.pop.k} of ${top.pop.n} ensemble runs wet`);
+    $("rain-note").textContent = `${top.pop.k} of ${top.pop.n} runs wet · peak: ${top.period}`;
+  } else {
+    $("rain-pct").textContent = "--"; $("rain-range").textContent = "";
+    $("rain-note").textContent = "No ensemble in this run";
+  }
+
+  // biggest other risk (freeze first, then any event)
+  let risk = null;
+  for (const p of d.summary) for (const [label, v] of eventsOf(p)) {
+    const score = (/freeze/.test(label) ? 1000 : 0) + v;
+    if (!risk || score > risk.score) risk = { label, v, p, score };
+  }
+  if (risk) {
+    const nice = risk.label.replace(/\s*\(.*\)/, "");
+    $("risk-label").textContent = `${nice[0].toUpperCase() + nice.slice(1)} · ${risk.p.period}`;
+    $("risk-pct").textContent = pct(risk.v);
+    $("risk-bar").style.width = `${Math.min(100, risk.v)}%`;
+    $("risk-note").textContent = /freeze/.test(risk.label) && risk.p.low_range
+      ? `Low ${risk.p.low_f}° · range ${risk.p.low_range[0]}–${risk.p.low_range[1]} °F`
+      : risk.label;
+  } else {
+    $("risk-label").textContent = "Other risks"; $("risk-pct").textContent = "None";
+    $("risk-bar").style.width = "0"; $("risk-note").textContent = "No freeze, heat, snow or wind risk ≥ 5%";
+  }
+
+  // period cards
+  const box = $("periods"); box.textContent = "";
+  for (const p of d.summary.slice(0, 5)) {
+    const temp = p.high_f != null ? `${p.high_f}° / ${p.low_f}°` : `Low ${p.low_f}°`;
+    const rng = p.high_f != null && p.high_range ? `high ${p.high_range[0]}–${p.high_range[1]} °F`
+              : p.low_range ? `${p.low_range[0]}–${p.low_range[1]} °F` : "";
+    const ev = eventsOf(p)[0];
+    const extra = ev ? `${ev[0].replace(/\s*\(.*\)/, "").replace(/^\w/, (c) => c.toUpperCase())} ${ev[1]}%`
+                     : `Gusts ${p.max_gust_mph} mph`;
+    const k = skyKind(p.sky, p.precip_in, p.thunder);
+    box.append(el("div", { class: "card period" },
+      el("div", { style: "display:flex; align-items:center; justify-content:space-between" },
+        el("p", { class: "head", style: "font-size:18px" }, p.period),
+        el("img", { src: ICON[k], alt: p.sky || "", style: "width:42px; height:38px; object-fit:contain" })),
+      el("p", { class: "head", style: "font-size:28px; line-height:1.1" }, temp),
+      el("p", { class: "mono", style: "font-size:14px; color:var(--dim)" }, rng),
+      el("p", { style: "margin-top:auto; font-size:15px; color:var(--soft)" },
+        `${p.sky || ""} · rain ${p.pop ? p.pop.pct + "%" : "--"}`),
+      el("p", { style: "font-size:15px; font-weight:700; color:var(--cyan)" }, extra)));
+  }
+
+  // footer
+  const m = d.meta || {}, net = m.network || {}, ag = m.agreement, st = (d.ensemble || {}).storm;
+  const foot = $("footer"); foot.textContent = "";
+  foot.append(el("span", {}, net.trained
+    ? `Network ${net.samples} h · temp error ${net.mae_raw[0]} → ${net.mae_nn[0]} °F`
+    : `Network learning: ${net.samples ?? "?"}/${net.needed ?? 150}`));
+  if (ag) foot.append(el("span", {}, `GFS/HRRR within ${ag.temp_diff_f} °F · ${String(m.confidence).split(" ")[0]} confidence`));
+  if (st && (d.ensemble.members)) {
+    const n = d.ensemble.members, k = st.count || 0;
+    foot.append(el("span", {}, `Nor’easter ${Math.round(100 * (k + 0.5) / (n + 1))}% (${k}/${n} runs)`));
+  }
+  foot.append(el("span", { id: "issued" }, ""));
+  updateIssued();
+}
+
+function renderChart(hours) {
+  const c = $("chart"); c.textContent = "";
+  if (!hours.length) { c.append(svg("text", { x: 310, y: 110, "text-anchor": "middle", fill: "#C9D8F0", "font-size": 16 }, "No hourly data in this run")); return; }
+  const lows = hours.map((h) => (h.t_range ? h.t_range[0] : h.temp_f));
+  const highs = hours.map((h) => (h.t_range ? h.t_range[1] : h.temp_f));
+  hours.forEach((h) => { if (h.hrrr_temp_f != null) { lows.push(h.hrrr_temp_f); highs.push(h.hrrr_temp_f); } });
+  const t0 = Math.floor((Math.min(...lows) - 2) / 5) * 5, t1 = Math.ceil((Math.max(...highs) + 2) / 5) * 5;
+  const x0 = 44, x1 = 604, y0 = 14, y1 = 216, n = hours.length;
+  const X = (i) => x0 + (n > 1 ? (i * (x1 - x0)) / (n - 1) : 0);
+  const Y = (t) => y1 - ((t - t0) * (y1 - y0)) / (t1 - t0);
+  const font = { "font-family": "JetBrains Mono, monospace", "font-size": 13 };
+  const freezeShown = t0 < 32 && t1 > 32;
+  for (let t = Math.ceil(t0 / 10) * 10; t <= t1; t += 10) {
+    c.append(svg("line", { x1: x0, x2: x1, y1: Y(t), y2: Y(t), stroke: "#2B4C93", "stroke-width": 1 }));
+    if (!(freezeShown && Math.abs(t - 32) < 4)) c.append(svg("text", { ...font, x: x0 - 6, y: Y(t) + 4, "text-anchor": "end", fill: "#9DB2D6" }, `${t}°`));
+  }
+  if (t0 < 32 && t1 > 32) {
+    c.append(svg("line", { x1: x0, x2: x1, y1: Y(32), y2: Y(32), stroke: "#3FD0E8", "stroke-width": 1.5, "stroke-dasharray": "2 6" }));
+    c.append(svg("text", { ...font, x: x0 - 6, y: Y(32) + 4, "text-anchor": "end", fill: "#3FD0E8" }, "32°"));
+  }
+  if (hours.every((h) => h.t_range)) {
+    const top = hours.map((h, i) => `${X(i)},${Y(h.t_range[1])}`);
+    const bot = hours.map((h, i) => `${X(i)},${Y(h.t_range[0])}`).reverse();
+    c.append(svg("polygon", { points: top.concat(bot).join(" "), fill: "#2E5BA8", opacity: 0.75 }));
+  }
+  const hr = hours.map((h, i) => (h.hrrr_temp_f != null ? `${X(i)},${Y(h.hrrr_temp_f)}` : null)).filter(Boolean);
+  $("legend-hrrr").style.visibility = hr.length > 1 ? "visible" : "hidden";
+  if (hr.length > 1) c.append(svg("polyline", { points: hr.join(" "), fill: "none", stroke: "#3FD0E8", "stroke-width": 2.5, "stroke-dasharray": "7 6" }));
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+  c.append(svg("polyline", { points: hours.map((h, i) => `${X(i)},${Y(h.temp_f)}`).join(" "), fill: "none",
+    stroke: accent, "stroke-width": 4, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  c.append(svg("circle", { cx: X(0), cy: Y(hours[0].temp_f), r: 6, fill: accent }));
+  // labels every 3 hours, plus the high and low
+  const icons = $("hour-icons"); icons.textContent = "";
+  for (let i = 0; i < n; i += 3) {
+    c.append(svg("text", { x: X(i), y: 246, "text-anchor": "middle", fill: "#C9D8F0", "font-size": 14, "font-family": "Nunito Sans, sans-serif" }, hourLabel(hours[i].time)));
+    const k = hourKind(hours[i]);
+    icons.append(el("img", { src: ICON[k], alt: `${hourLabel(hours[i].time)} ${k}`, style: "width:38px; height:34px; object-fit:contain" }));
+  }
+  const iMax = hours.reduce((a, h, i) => (h.temp_f > hours[a].temp_f ? i : a), 0);
+  const iMin = hours.reduce((a, h, i) => (h.temp_f < hours[a].temp_f ? i : a), 0);
+  const lab = { "text-anchor": "middle", fill: "#F4F7FB", "font-size": 15, "font-weight": 700, "font-family": "Nunito Sans, sans-serif" };
+  c.append(svg("text", { ...lab, x: X(iMax), y: Y(hours[iMax].temp_f) - 12 }, `${r0(hours[iMax].temp_f)}°`));
+  c.append(svg("text", { ...lab, x: X(iMin), y: Y(hours[iMin].temp_f) + 24 }, `${r0(hours[iMin].temp_f)}°`));
+  c.setAttribute("aria-label", `Temperature for the next ${n} hours, from ${r0(hours[0].temp_f)} to a high of ${r0(hours[iMax].temp_f)} and a low of ${r0(hours[iMin].temp_f)} °F`);
+}
+
+/* ---------- breakdown screen ---------- */
+function renderBreakdown(d) {
+  const m = d.meta || {};
+  const withPop = d.summary.filter((p) => p.pop);
+  const top = withPop.reduce((a, b) => (b.pop.pct > (a ? a.pop.pct : -1) ? b : a), null);
+  const steps = $("steps"); steps.textContent = "";
+  const step = (n, title, math, why, out) => steps.append(el("div", { class: "step" },
+    el("span", { class: "num" }, n),
+    el("div", { style: "flex:1; min-width:0" },
+      el("p", { class: "head", style: "font-size:18px" }, title),
+      el("p", { class: "mono", style: "margin-top:2px; font-size:14px; color:#9DC3F0" }, math),
+      el("p", { style: "margin-top:2px; font-size:14px; color:var(--soft)" }, why)),
+    el("p", { class: "head", style: "flex:none; font-size:24px" }, out)));
+  if (top) {
+    const p = top.pop, s = p.steps || {};
+    $("steps-period").textContent = top.period;
+    step("1", "Count the ensemble", `k = ${p.k} of n = ${p.n} runs wet`, "Raw count, before any prior", `${p.raw}%`);
+    if (s.prior) {
+      const a0 = s.prior_p * s.prior_n, b0 = (1 - s.prior_p) * s.prior_n;
+      step("2", "Add a prior", `Beta(${+(a0 + p.k).toFixed(2)}, ${+(b0 + p.n - p.k).toFixed(2)}) → mean ${s.post_pct}%`,
+        s.prior === "climatology" ? `Station climatology: ${Math.round(100 * s.prior_p)}% wet, worth ${s.prior_n} runs`
+                                  : "Jeffreys prior, so a miss never reads as 0%", `${Math.round(s.post_pct)}%`);
+      step("3", "Calibrate on our record", s.calibrated_from ? `${s.calibrated_from} graded forecasts → ${s.cal_pct}%`
+                                                             : "0 graded forecasts → no change",
+        "Corrects over- or under-confidence at this station", `${Math.round(s.cal_pct)}%`);
+      step("4", "HRRR as evidence", p.hrrr_wet == null ? "HRRR not used for this window"
+             : `HRRR ${p.hrrr_wet ? "wet" : "dry"} · likelihood ratio ${s.hrrr_lr}`,
+        s.hrrr_lr === 1 ? "No graded HRRR record yet, so no change" : "Multiplies the odds", `${p.pct}%`);
+    } else {
+      step("2", "Prior, calibration, HRRR", "Run the updated WeatherForcast.py to see these steps", "", `${p.pct}%`);
+    }
+    $("final-pct").textContent = `${p.pct}%`;
+    $("final-range").textContent = `${p.lo}–${p.hi}%`;
+  } else {
+    $("steps-period").textContent = "";
+    step("–", "No ensemble in this run", "Probabilities need GEFS", "", "--");
+    $("final-pct").textContent = "--"; $("final-range").textContent = "";
+  }
+
+  renderCurve(d);
+  renderNetwork(m.network || {});
+  renderChecks(d);
+}
+
+function renderCurve(d) {
+  const c = $("curve"); c.textContent = "";
+  // the night period with the highest freeze chance, else the first period with a low
+  let pick = null;
+  for (const p of d.summary) {
+    const f = (p.events || {})["freeze (32F or colder)"];
+    if (f != null && (!pick || f > pick.f)) pick = { p, f };
+  }
+  const p = pick ? pick.p : d.summary.find((q) => q.low_range);
+  if (!p || !p.low_range) { $("curve-title").textContent = "Freeze risk"; $("curve-pct").textContent = "--"; $("curve-note").textContent = "Needs the ensemble"; return; }
+  $("curve-title").textContent = `Freeze · ${p.period}`;
+  $("curve-pct").textContent = pick ? `${pick.f}%` : "< 5%";
+  $("curve-note").textContent = "Share of the low’s distribution at or below 32.5 °F";
+  const mu = p.low_x ?? p.low_f, sd = Math.max((p.low_range[1] - p.low_range[0]) / 2.563, 0.8);
+  const t0 = Math.floor(mu - 3.5 * sd), t1 = Math.ceil(mu + 3.5 * sd), x0 = 20, x1 = 460, base = 118, H = 104;
+  const X = (t) => x0 + ((t - t0) * (x1 - x0)) / (t1 - t0);
+  const Y = (t) => base - Math.exp(-0.5 * ((t - mu) / sd) ** 2) * H;
+  const ts = []; for (let t = t0; t <= t1 + 1e-9; t += (t1 - t0) / 80) ts.push(t);
+  const cut = Math.min(Math.max(32.5, t0), t1);
+  const shade = ts.filter((t) => t <= cut);
+  if (shade.length) c.append(svg("polygon", { points: [`${X(t0)},${base}`, ...shade.map((t) => `${X(t)},${Y(t)}`), `${X(cut)},${Y(cut)}`, `${X(cut)},${base}`].join(" "), fill: "#3FD0E8", opacity: 0.45 }));
+  c.append(svg("polyline", { points: ts.map((t) => `${X(t)},${Y(t)}`).join(" "), fill: "none", stroke: "#F4F7FB", "stroke-width": 3 }));
+  c.append(svg("line", { x1: x0, x2: x1, y1: base, y2: base, stroke: "#9DB2D6", "stroke-width": 1.5 }));
+  if (32.5 > t0 && 32.5 < t1) {
+    c.append(svg("line", { x1: X(32.5), x2: X(32.5), y1: 12, y2: base + 2, stroke: "#FFC93C", "stroke-width": 3, "stroke-dasharray": "6 5" }));
+    c.append(svg("text", { x: X(32.5) + 6, y: 22, fill: "#FFC93C", "font-size": 14, "font-weight": 700, "font-family": "Nunito Sans, sans-serif" }, "32.5 °F"));
+  }
+  const step = Math.max(2, Math.round((t1 - t0) / 5));
+  for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step)
+    c.append(svg("text", { x: X(t), y: 140, "text-anchor": "middle", fill: "#C9D8F0", "font-size": 13, "font-family": "JetBrains Mono, monospace" }, `${t}°`));
+  c.setAttribute("aria-label", `Distribution of the ${p.period} low around ${r0(mu)} °F; ${pick ? pick.f + "%" : "under 5%"} chance of 32 °F or colder. Curve is a normal approximation.`);
+}
+
+function renderNetwork(net) {
+  const t = $("net-table"); t.textContent = "";
+  if (!net.trained) {
+    $("net-note").textContent = "";
+    t.append(el("tr", {}, el("td", { style: "border:0; color:var(--soft)" },
+      `Learning: ${net.samples ?? 0} of ${net.needed ?? 150} verified forecasts. Run --bootstrap to train now.`)));
+    return;
+  }
+  $("net-note").textContent = `${net.samples} h · held-out runs`;
+  t.append(el("tr", {}, el("th", {}, "Variable"), el("th", {}, "Error, raw → network"), el("th", {}, "Better by"), el("th", {}, "80% band")));
+  ["Temperature", "Dew point", "Wind"].forEach((name, i) => {
+    const unit = i === 2 ? "mph" : "°F", raw = net.mae_raw[i], nn = net.mae_nn[i], cov = net.coverage80[i];
+    const gain = raw ? Math.round(100 * (raw - nn) / raw) : 0;
+    const band = Math.abs(cov - 0.8) <= 0.07 ? `${Math.round(100 * cov)}% on target`
+               : `${Math.round(100 * cov)}% ${cov < 0.8 ? "too narrow" : "too wide"}`;
+    t.append(el("tr", {}, el("td", {}, name), el("td", { class: "mono" }, `${raw} → ${nn} ${unit}`),
+      el("td", {}, net.use[i] ? `${gain}%` : "raw kept"),
+      el("td", Math.abs(cov - 0.8) > 0.07 ? { style: "color:var(--warn); font-weight:700" } : {}, band)));
+  });
+}
+
+function renderChecks(d) {
+  const m = d.meta || {}, box = $("checks"); box.textContent = "";
+  const row = (ok, state, name, detail) => box.append(el("div", { style: "display:flex; align-items:center; gap:12px; font-size:15px" },
+    el("span", { class: "pill", style: `background:${ok ? "var(--ok)" : "var(--accent)"}` }, state),
+    el("span", { style: "flex:none; width:150px; font-weight:700" }, name),
+    el("span", { style: "color:var(--soft)" }, detail)));
+  const f = m.files || {};
+  const got = ["gfs", "hrrr", "gefs"].reduce((a, k) => a + ((f[k] || [0])[0] || 0), 0);
+  const all = ["gfs", "hrrr", "gefs"].reduce((a, k) => a + ((f[k] || [0, 0])[1] || 0), 0);
+  if (all) row(got === all, got === all ? "OK" : "Partial", "GRIB2 files", `${got} of ${all} downloaded and decoded in ${m.seconds} s`);
+  row(!!m.station, m.station ? "OK" : "Off", "Station", m.station ? `${m.station} · ${m.bayes && m.bayes.prior === "climatology" ? "climatology prior loaded" : "no climatology yet"}` : "No observation station: learning is off");
+  const ag = m.agreement;
+  if (ag) row(ag.words !== "poor", ag.words === "close" ? "OK" : ag.words, "Model agreement", `GFS vs HRRR ${ag.temp_diff_f} °F apart · same wet/dry call ${ag.wet_dry_agree_pct}% of hours`);
+  const ai = m.ai || {};
+  const aiText = { ok: "Summary passed the number check", rejected: `Rejected: used ${(ai.bad_numbers || []).map((x) => `“${x}”`).join(", ")}, not in the data`,
+                   off: "No language model; rule-based text", "no reply": "Model did not answer; rule-based text" }[ai.status] || "Unknown";
+  row(ai.status === "ok", ai.status === "ok" ? "OK" : "Fallback", "AI summary", aiText);
+  if (!m.issued) row(false, "Old file", "Forecast data", "Made by an older WeatherForcast.py: re-run it for every check");
+}
+
+function updateIssued() {
+  const e = $("issued"); if (!e || !data) return;
+  const m = data.meta || {};
+  if (!m.issued) { e.textContent = ""; return; }
+  const mins = Math.round((Date.now() - new Date(m.issued).getTime()) / 60000);
+  e.textContent = `Issued ${fmtTime(new Date(m.issued))} · ${mins < 1 ? "just now" : mins < 120 ? mins + " min ago" : Math.round(mins / 60) + " h ago"}`;
+}
+
+/* ---------- data loop ---------- */
+async function load() {
+  try {
+    const r = await fetch(`forecast.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status === 503 ? "Waiting for the first forecast…" : `Forecast unavailable (${r.status})`);
+    const d = await r.json();
+    if (!d.hourly || !d.summary) throw new Error("Forecast file has no 24-hour data: use --range 24h");
+    const key = (d.meta && d.meta.issued) || JSON.stringify(d.summary[0]);
+    if (key !== lastIssued) {
+      data = d; lastIssued = key;
+      renderHeader(d.meta || {}); renderNow(d); renderBreakdown(d); tick();
+    }
+    $("overlay").hidden = true;
+  } catch (e) {
+    if (!data) { $("overlay").textContent = e.message; $("overlay").hidden = false; }
+  }
+}
+async function pollStatus() {
+  try {
+    const s = await (await fetch(`status.json?t=${Date.now()}`, { cache: "no-store" })).json();
+    if (FORCE_NIGHT == null) document.body.classList.toggle("night", !!s.night);
+    const chip = $("state");
+    if (s.refreshing) { chip.textContent = "Updating…"; chip.className = "chip"; chip.hidden = false; }
+    else if (s.last_error) { chip.textContent = "Update failed"; chip.title = s.last_error; chip.className = "chip warn"; chip.hidden = false; }
+    else chip.hidden = true;
+  } catch (e) { /* static hosting: no status endpoint */ }
+}
+function tick() {
+  $("clock").textContent = fmtTime(new Date());
+  updateIssued();
+}
+
+fit(); tick(); load();
+setInterval(tick, 10000);
+setInterval(load, 60000);
+setInterval(pollStatus, 15000);
+const params = new URLSearchParams(location.search);
+const FORCE_NIGHT = params.has("night") ? params.get("night") !== "0" : null;   // ?night=1 to preview
+if (FORCE_NIGHT != null) document.body.classList.toggle("night", FORCE_NIGHT);
+const rotate = Number(params.get("rotate"));
+if (rotate > 0) setInterval(() => show(screen === "now" ? "breakdown" : "now"), rotate * 1000);
+pollStatus();
+</script>
+</body>
+</html>

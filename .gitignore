@@ -1,0 +1,7 @@
+__pycache__/
+gfs_cache/
+*.sqlite
+*.npz
+*.tmp
+forecast.json
+hud_forecast.json
